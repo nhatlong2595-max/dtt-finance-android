@@ -21,40 +21,35 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create . --platforms=android --org vn.dttfinance
+      - name: Restore DTT Finance signing key automatically
+        uses: actions/download-artifact@v4
+        with:
+          name: dtt-finance-signing-secrets
+          path: signing-backup
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 45797653928
       - name: Prepare DTT Finance signing key
-        env:
-          DTT_KEYSTORE_BASE64: ${{ secrets.DTT_FINANCE_KEYSTORE_BASE64 }}
-          DTT_STORE_PASSWORD: ${{ secrets.DTT_FINANCE_STORE_PASSWORD }}
-          DTT_KEY_PASSWORD: ${{ secrets.DTT_FINANCE_KEY_PASSWORD }}
         run: |
-          mkdir -p android/signing
-          if [ -n "$DTT_KEYSTORE_BASE64" ] && [ -n "$DTT_STORE_PASSWORD" ] && [ -n "$DTT_KEY_PASSWORD" ]; then
-            printf '%s' "$DTT_KEYSTORE_BASE64" | base64 --decode > android/signing/dtt-finance.jks
-            echo "DTT_STORE_PASSWORD=$DTT_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "DTT_KEY_PASSWORD=$DTT_KEY_PASSWORD" >> "$GITHUB_ENV"
-          else
-            echo "No DTT Finance signing key configured; creating a dedicated first-run key."
-            STORE_PASS="$(openssl rand -hex 24)"
-            KEY_PASS="$(openssl rand -hex 24)"
-            keytool -genkeypair -v -keystore android/signing/dtt-finance.jks -storetype JKS \
-              -alias dttfinance -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass "$STORE_PASS" -keypass "$KEY_PASS" \
-              -dname "CN=DTT Finance, OU=Mobile, O=DTT Finance, L=Ho Chi Minh City, ST=Ho Chi Minh, C=VN"
-            DTT_STORE_PASSWORD="$STORE_PASS"
-            DTT_KEY_PASSWORD="$KEY_PASS"
-            echo "DTT_STORE_PASSWORD=$DTT_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "DTT_KEY_PASSWORD=$DTT_KEY_PASSWORD" >> "$GITHUB_ENV"
-            {
-              echo "DTT_FINANCE_KEYSTORE_BASE64=$(base64 -w 0 android/signing/dtt-finance.jks)"
-              echo "DTT_FINANCE_STORE_PASSWORD=$STORE_PASS"
-              echo "DTT_FINANCE_KEY_PASSWORD=$KEY_PASS"
-            } > dtt-finance-signing-secrets.txt
-          fi
+          set -euo pipefail
+          SECRET_FILE="signing-backup/dtt-finance-signing-secrets.txt"
+          test -s "$SECRET_FILE" || { echo "::error::DTT Finance signing backup is missing."; exit 1; }
+          while IFS='=' read -r key value; do
+            case "$key" in
+              DTT_FINANCE_KEYSTORE_BASE64) printf '%s' "$value" | base64 --decode > android/signing/dtt-finance.jks ;;
+              DTT_FINANCE_STORE_PASSWORD) STORE_PASS="$value" ;;
+              DTT_FINANCE_KEY_PASSWORD) KEY_PASS="$value" ;;
+            esac
+          done < "$SECRET_FILE"
+          test -s android/signing/dtt-finance.jks
+          test -n "${STORE_PASS:-}" && test -n "${KEY_PASS:-}"
+          echo "DTT_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
+          echo "DTT_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
           cat > android/key.properties <<EOF
           storeFile=signing/dtt-finance.jks
-          storePassword=$DTT_STORE_PASSWORD
+          storePassword=$STORE_PASS
           keyAlias=dttfinance
-          keyPassword=$DTT_KEY_PASSWORD
+          keyPassword=$KEY_PASS
           EOF
           chmod 600 android/signing/dtt-finance.jks android/key.properties
       - name: Configure dedicated DTT Finance release signing
@@ -110,13 +105,12 @@ jobs:
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Upload DTT Finance signing setup (first build only)
-        if: hashFiles('dtt-finance-signing-secrets.txt') != ''
+      - name: Keep DTT Finance signing backup
         uses: actions/upload-artifact@v4
         with:
-          name: dtt-finance-signing-secrets
-          path: dtt-finance-signing-secrets.txt
-          retention-days: 2
+          name: dtt-finance-signing-backup
+          path: signing-backup/dtt-finance-signing-secrets.txt
+          retention-days: 90
       - name: Publish GitHub Release for online updates
         uses: softprops/action-gh-release@v2
         with:
