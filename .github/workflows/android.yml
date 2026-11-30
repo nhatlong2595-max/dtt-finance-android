@@ -21,26 +21,21 @@ jobs:
           cache: true
       - name: Generate Android platform files
         run: flutter create . --platforms=android --org vn.dttfinance
-      - name: Restore DTT Finance signing key automatically
-        uses: actions/download-artifact@v4
-        with:
-          name: dtt-finance-signing-secrets
-          path: signing-backup
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: 45797653928
       - name: Prepare DTT Finance signing key
+        env:
+          DTT_FINANCE_SIGNING_BUNDLE: ${{ secrets.DTT_FINANCE_SIGNING_BUNDLE }}
         run: |
           set -euo pipefail
-          SECRET_FILE="signing-backup/dtt-finance-signing-secrets.txt"
-          test -s "$SECRET_FILE" || { echo "::error::DTT Finance signing backup is missing."; exit 1; }
+          test -n "$DTT_FINANCE_SIGNING_BUNDLE" || { echo "::error::Add the single repository secret DTT_FINANCE_SIGNING_BUNDLE."; exit 1; }
+          mkdir -p android/signing signing-backup
+          printf '%s\n' "$DTT_FINANCE_SIGNING_BUNDLE" > signing-backup/dtt-finance-signing-secrets.txt
           while IFS='=' read -r key value; do
             case "$key" in
               DTT_FINANCE_KEYSTORE_BASE64) printf '%s' "$value" | base64 --decode > android/signing/dtt-finance.jks ;;
               DTT_FINANCE_STORE_PASSWORD) STORE_PASS="$value" ;;
               DTT_FINANCE_KEY_PASSWORD) KEY_PASS="$value" ;;
             esac
-          done < "$SECRET_FILE"
+          done < signing-backup/dtt-finance-signing-secrets.txt
           test -s android/signing/dtt-finance.jks
           test -n "${STORE_PASS:-}" && test -n "${KEY_PASS:-}"
           echo "DTT_STORE_PASSWORD=$STORE_PASS" >> "$GITHUB_ENV"
